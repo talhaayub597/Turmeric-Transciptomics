@@ -1,0 +1,91 @@
+# ============================================
+# Turmeric Transcriptomics: Rhizome vs Leaf
+# Differential Expression Analysis
+# Author: Talha Ayub
+# Date: August 2026
+# ============================================
+
+# 1. Install and load required packages
+if (!require("BiocManager", quietly = TRUE))
+    install.packages("BiocManager")
+BiocManager::install("GEOquery", update = FALSE, ask = FALSE)
+BiocManager::install("limma", update = FALSE, ask = FALSE)
+install.packages("ggplot2")
+
+library(GEOquery)
+library(limma)
+library(ggplot2)
+
+# 2. Download and load data from NCBI GEO
+download.file(
+    url = "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE16nnn/GSE16733/matrix/GSE16733_series_matrix.txt.gz",
+    destfile = "data.gz",
+    method = "auto"
+)
+
+gse <- getGEO(filename = "data.gz")
+
+# 3. Extract expression data and metadata
+expr_data <- exprs(gse)
+metadata <- pData(gse)
+
+# 4. View sample information
+print("===== SAMPLE TISSUES =====")
+print(metadata$source_name_ch1)
+
+# 5. Create design matrix for Rhizome vs Leaf comparison
+tissue_labels <- metadata$source_name_ch1
+group <- ifelse(grepl("Rhizome", tissue_labels), "Rhizome", "Leaf")
+design <- model.matrix(~ 0 + factor(group))
+colnames(design) <- c("Leaf", "Rhizome")
+
+# 6. Fit linear model with limma
+fit <- lmFit(expr_data, design)
+contrast_matrix <- makeContrasts(Rhizome - Leaf, levels = design)
+fit2 <- contrasts.fit(fit, contrast_matrix)
+fit2 <- eBayes(fit2)
+
+# 7. Get differential expression results
+all_results <- topTable(fit2, adjust = "fdr", number = Inf)
+top_genes <- topTable(fit2, adjust = "fdr", number = 20)
+
+print("===== TOP 20 DIFFERENTIALLY EXPRESSED GENES =====")
+print(top_genes)
+
+# 8. Save results
+write.csv(all_results, "differential_expressions.csv")
+
+# 9. Create Volcano Plot
+all_results$Significant <- ifelse(
+    all_results$adj.P.Val < 0.05 & abs(all_results$logFC) > 1,
+    "Significant",
+    "Not Significant"
+)
+
+volcano_plot <- ggplot(all_results, aes(x = logFC, y = -log10(P.Value), color = Significant)) +
+    geom_point(alpha = 0.6, size = 1.2) +
+    scale_color_manual(values = c("Not Significant" = "gray", "Significant" = "red")) +
+    theme_minimal(base_size = 12) +
+    labs(
+        title = "Turmeric Rhizome vs Leaf: Differential Expression Analysis",
+        subtitle = paste("Top gene: pGT1_01150_01 (logFC = -0.74, p =", format(min(all_results$P.Value), scientific = TRUE), ")"),
+        x = "Log2 Fold Change (Rhizome vs Leaf)",
+        y = "-Log10 P-value",
+        caption = "Red = Significant (adj.p < 0.05, |logFC| > 1)"
+    ) +
+    geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "blue", alpha = 0.5) +
+    geom_vline(xintercept = c(-1, 1), linetype = "dashed", color = "blue", alpha = 0.5) +
+    theme(
+        legend.position = "bottom",
+        plot.title = element_text(face = "bold", size = 14),
+        plot.subtitle = element_text(size = 10, color = "gray50")
+    )
+
+# 10. Display and save plot
+print(volcano_plot)
+ggsave("volcano_plot_final.png", volcano_plot, width = 10, height = 8, dpi = 300)
+
+print("===== ANALYSIS COMPLETE! =====")
+print("Files saved:")
+print("1. differential_expressions.csv")
+print("2. volcano_plot_final.png")
